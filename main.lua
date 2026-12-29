@@ -16,17 +16,12 @@ local Workspace  = game:GetService("Workspace")
 local LP     = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
-local VERSION  = "1.5.0"
-local MENU_KEY = Enum.KeyCode.RightShift
-local IS_MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local VERSION   = "1.2.0"
+local MENU_KEY  = Enum.KeyCode.RightShift
 
 local CFG_DIR  = "WaterReloaded"
 local CFG_FILE = CFG_DIR .. "/config.json"
 pcall(makefolder, CFG_DIR)
-
-local BUILD_ERRS = 0
-local AIM_ACTIVE = false
-local LOG_TEXT   = ""
 
 --=============================================================
 -- 1. LOCALIZATION
@@ -55,10 +50,9 @@ en = {
   skin_on="Skin preview", skin_col="Tint", skin_trail="Trail",
   lang="Language", save="Save config", load="Load config",
   reset="Reset", unload="Unload",
-  on="ON", off="OFF", loaded="Loaded v%s", saved="Config saved",
+  on="ON", off="OFF", loaded="Loaded v%s in %.2fs", saved="Config saved",
   nofile="No config found", reset_done="Reset to defaults",
   bye="Unloaded", bad_lang="Unknown language", menu="RightShift = menu",
-  build_err="Build errors: %d (press LOG)", copied="Log copied",
 },
 ja = {
   title="water", sub="リローデッド", tab_combat="戦闘", tab_visuals="視覚",
@@ -83,10 +77,9 @@ ja = {
   skin_on="スキン試着", skin_col="色味", skin_trail="トレイル",
   lang="言語", save="設定を保存", load="設定を読込",
   reset="初期化", unload="終了",
-  on="オン", off="オフ", loaded="v%s 読込完了", saved="設定を保存しました",
+  on="オン", off="オフ", loaded="v%s を %.2f秒で読込", saved="設定を保存しました",
   nofile="設定ファイルがありません", reset_done="初期化しました",
   bye="終了しました", bad_lang="不明な言語", menu="右シフト = メニュー",
-  build_err="ビルド失敗: %d件 (LOGを押す)", copied="ログをコピーしました",
 },
 ko = {
   title="water", sub="리로디드", tab_combat="전투", tab_visuals="시각",
@@ -111,10 +104,9 @@ ko = {
   skin_on="스킨 미리보기", skin_col="색조", skin_trail="트레일",
   lang="언어", save="설정 저장", load="설정 불러오기",
   reset="초기화", unload="종료",
-  on="켜짐", off="꺼짐", loaded="v%s 로드됨", saved="설정을 저장했습니다",
+  on="켜짐", off="꺼짐", loaded="v%s 를 %.2f초 만에 로드", saved="설정을 저장했습니다",
   nofile="설정 파일이 없습니다", reset_done="초기화했습니다",
   bye="종료했습니다", bad_lang="알 수 없는 언어", menu="오른쪽 시프트 = 메뉴",
-  build_err="빌드 실패: %d건 (LOG 누르기)", copied="로그를 복사했습니다",
 },
 zh = {
   title="water", sub="重载版", tab_combat="战斗", tab_visuals="视觉",
@@ -139,10 +131,9 @@ zh = {
   skin_on="皮肤预览", skin_col="色调", skin_trail="拖尾",
   lang="语言", save="保存配置", load="读取配置",
   reset="重置", unload="卸载",
-  on="开", off="关", loaded="v%s 已载入", saved="配置已保存",
+  on="开", off="关", loaded="v%s 于 %.2f 秒载入", saved="配置已保存",
   nofile="没有找到配置文件", reset_done="已重置",
   bye="已卸载", bad_lang="未知语言", menu="右Shift = 菜单",
-  build_err="构建失败 %d 项（按 LOG）", copied="日志已复制",
 },
 }
 
@@ -153,10 +144,6 @@ local function T(k, ...)
   local s = L[k] or LOCALES.en[k] or k
   if select("#", ...) > 0 then return (string.format(s, ...)) end
   return s
-end
-
-local function ek(name)
-  return Enum.KeyCode[name] or Enum.KeyCode.E
 end
 
 --=============================================================
@@ -208,72 +195,37 @@ local function char() return LP.Character or LP.CharacterAdded:Wait() end
 local function hum() local c = char(); return c:FindFirstChildOfClass("Humanoid") end
 local function root() local c = char(); return c:FindFirstChild("HumanoidRootPart") end
 
+local function notify(text, dur)
+  local g = mk("ScreenGui", {Name="WaterNotify", ResetOnSpawn=false, IgnoreGuiInset=true, DisplayOrder=999}, getParent())
+  local f = mk("Frame", {
+    Size=UDim2.new(0, 260, 0, 40), Position=UDim2.new(1, 20, 0, 40),
+    BackgroundColor3=Color3.fromRGB(18,18,24), BorderSizePixel=0, BackgroundTransparency=0.08,
+  }, g)
+  mk("UICorner", {CornerRadius=UDim.new(0,8)}, f)
+  mk("Frame", {Size=UDim2.new(0,3,1,0), BackgroundColor3=Color3.fromRGB(150,100,255), BorderSizePixel=0}, f)
+  mk("TextLabel", {
+    Size=UDim2.new(1,-16,1,0), Position=UDim2.new(0,12,0,0), BackgroundTransparency=1,
+    Font=Enum.Font.GothamMedium, TextSize=13, TextColor3=Color3.new(1,1,1),
+    TextXAlignment=Enum.TextXAlignment.Left, Text=text,
+  }, f)
+  Tween:Create(f, TweenInfo.new(0.28, Enum.EasingStyle.Quint), {Position=UDim2.new(1,-280,0,40)}):Play()
+  task.delay(dur or 2.4, function()
+    Tween:Create(f, TweenInfo.new(0.25), {Position=UDim2.new(1, 20, 0, 40)}):Play()
+    task.wait(0.3); g:Destroy()
+  end)
+end
+
 --=============================================================
--- 4. GUI + ON-SCREEN LOG
+-- 4. UI SHELL
 --=============================================================
 local GUI = mk("ScreenGui", {
   Name="WaterReloaded", ResetOnSpawn=false, IgnoreGuiInset=true,
   ZIndexBehavior=Enum.ZIndexBehavior.Sibling, DisplayOrder=500,
 }, getParent())
 
-local LOG_FRAME = mk("ScrollingFrame", {
-  Size=UDim2.new(0, 320, 0, 150), Position=UDim2.new(0, 12, 1, -162),
-  BackgroundColor3=Color3.fromRGB(10,10,14), BackgroundTransparency=0.2,
-  BorderSizePixel=0, ScrollBarThickness=2, CanvasSize=UDim2.new(0,0,0,0),
-  Visible=true, ZIndex=10,
-}, GUI)
-mk("UICorner", {CornerRadius=UDim.new(0,8)}, LOG_FRAME)
-local LOG_COUNT = 0
-
-local function LOG(msg)
-  msg = tostring(msg)
-  LOG_TEXT = LOG_TEXT .. msg .. "\n"
-  pcall(warn, "[water] " .. msg)
-  if not LOG_FRAME then return end
-  LOG_COUNT = LOG_COUNT + 1
-  mk("TextLabel", {
-    Size=UDim2.new(1,-8,0,13), Position=UDim2.new(0,6,0,(LOG_COUNT-1)*13),
-    BackgroundTransparency=1, Font=Enum.Font.Code, TextSize=11,
-    TextColor3=Color3.fromRGB(170,220,170), TextXAlignment=Enum.TextXAlignment.Left,
-    Text=msg, ZIndex=11,
-  }, LOG_FRAME)
-  LOG_FRAME.CanvasSize = UDim2.new(0,0,0, LOG_COUNT*13 + 8)
-  task.defer(function()
-    LOG_FRAME.CanvasPosition = Vector2.new(0, math.max(0, LOG_FRAME.AbsoluteCanvasSize.Y - LOG_FRAME.AbsoluteSize.Y))
-  end)
-end
-
-local function notify(text, dur)
-  local f = mk("Frame", {
-    Size=UDim2.new(0, 300, 0, 40), Position=UDim2.new(1, 20, 0, 40),
-    BackgroundColor3=Color3.fromRGB(18,18,24), BorderSizePixel=0, BackgroundTransparency=0.08, ZIndex=20,
-  }, GUI)
-  mk("UICorner", {CornerRadius=UDim.new(0,8)}, f)
-  mk("Frame", {Size=UDim2.new(0,3,1,0), BackgroundColor3=Color3.fromRGB(150,100,255), BorderSizePixel=0}, f)
-  mk("TextLabel", {
-    Size=UDim2.new(1,-16,1,0), Position=UDim2.new(0,12,0,0), BackgroundTransparency=1,
-    Font=Enum.Font.GothamMedium, TextSize=13, TextColor3=Color3.new(1,1,1),
-    TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left, Text=text, ZIndex=21,
-  }, f)
-  Tween:Create(f, TweenInfo.new(0.28, Enum.EasingStyle.Quint), {Position=UDim2.new(1,-320,0,40)}):Play()
-  task.delay(dur or 2.4, function()
-    Tween:Create(f, TweenInfo.new(0.25), {Position=UDim2.new(1, 20, 0, 40)}):Play()
-    task.wait(0.3); f:Destroy()
-  end)
-end
-
---=============================================================
--- 5. WINDOW
---=============================================================
-local VS = Camera.ViewportSize
-local WIN_W = math.clamp(math.floor(VS.X - 40), 300, 620)
-local WIN_H = math.clamp(math.floor(VS.Y - 80), 240, 400)
-
 local MAIN = mk("Frame", {
-  Size=UDim2.new(0, WIN_W, 0, WIN_H),
-  Position=UDim2.new(0.5, -WIN_W/2, 0.5, -WIN_H/2),
+  Size=UDim2.new(0, 620, 0, 400), Position=UDim2.new(0.5,-310,0.5,-200),
   BackgroundColor3=Color3.fromRGB(13,13,18), BorderSizePixel=0, ClipsDescendants=true,
-  Visible=true, ZIndex=2,
 }, GUI)
 mk("UICorner", {CornerRadius=UDim.new(0,12)}, MAIN)
 mk("UIStroke", {Color=Color3.fromRGB(150,100,255), Thickness=1, Transparency=0.55}, MAIN)
@@ -291,65 +243,53 @@ local function setMenu(v)
   end
 end
 
-local BAR = mk("Frame", {Size=UDim2.new(1,0,0,42), BackgroundColor3=Color3.fromRGB(20,20,28), BorderSizePixel=0}, MAIN)
+local BAR = mk("Frame", {Size=UDim2.new(1,0,0,44), BackgroundColor3=Color3.fromRGB(20,20,28), BorderSizePixel=0}, MAIN)
 mk("UICorner", {CornerRadius=UDim.new(0,12)}, BAR)
 local LOGO = mk("TextLabel", {
   Size=UDim2.new(0,200,1,0), Position=UDim2.new(0,18,0,0), BackgroundTransparency=1,
   Font=Enum.Font.GothamBlack, TextSize=18, TextColor3=Color3.fromRGB(200,170,255),
   TextXAlignment=Enum.TextXAlignment.Left, Text="water",
 }, BAR)
-
-local LOGBTN = mk("TextButton", {
-  Size=UDim2.new(0,38,0,24), Position=UDim2.new(1,-186,0,9),
-  BackgroundColor3=Color3.fromRGB(28,38,32), BorderSizePixel=0,
-  Font=Enum.Font.GothamBold, TextSize=10, TextColor3=Color3.fromRGB(160,220,170), Text="LOG",
+local SUB = mk("TextLabel", {
+  Size=UDim2.new(0,90,1,0), Position=UDim2.new(0,78,0,0), BackgroundTransparency=1,
+  Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(110,110,130),
+  TextXAlignment=Enum.TextXAlignment.Left, Text="reloaded",
 }, BAR)
-mk("UICorner", {CornerRadius=UDim.new(0,6)}, LOGBTN)
 
 local LANGSEL = mk("TextButton", {
-  Size=UDim2.new(0,56,0,24), Position=UDim2.new(1,-142,0,9),
+  Size=UDim2.new(0,64,0,26), Position=UDim2.new(1,-148,0,9),
   BackgroundColor3=Color3.fromRGB(32,32,42), BorderSizePixel=0,
   Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Color3.fromRGB(200,200,220), Text="EN",
 }, BAR)
 mk("UICorner", {CornerRadius=UDim.new(0,6)}, LANGSEL)
 
 local CLOSE = mk("TextButton", {
-  Size=UDim2.new(0,26,0,24), Position=UDim2.new(1,-32,0,9),
+  Size=UDim2.new(0,26,0,26), Position=UDim2.new(1,-34,0,9),
   BackgroundColor3=Color3.fromRGB(40,26,34), BorderSizePixel=0,
   Font=Enum.Font.GothamBold, TextSize=13, TextColor3=Color3.fromRGB(255,120,140), Text="X",
 }, BAR)
 mk("UICorner", {CornerRadius=UDim.new(0,6)}, CLOSE)
 
-LOGBTN.MouseButton1Click:Connect(function()
-  if setclipboard then
-    pcall(setclipboard, "water v" .. VERSION .. "\n" .. LOG_TEXT)
-    notify(T("copied"))
-  else
-    LOG("no clipboard support")
-  end
-end)
-
 do
   local dragging, off
   BAR.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then
       dragging = true; off = i.Position - MAIN.AbsolutePosition
     end
   end)
   UIS.InputChanged:Connect(function(i)
-    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+    if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
       MAIN.Position = UDim2.fromOffset(i.Position.X - off.X, i.Position.Y - off.Y)
     end
   end)
   UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
   end)
 end
 
-local SIDE_W = 108
-local SIDE  = mk("Frame", {Size=UDim2.new(0,SIDE_W,1,-42), Position=UDim2.new(0,0,0,42), BackgroundColor3=Color3.fromRGB(16,16,22), BorderSizePixel=0}, MAIN)
-local PAGES = mk("Frame", {Size=UDim2.new(1,-SIDE_W-8,1,-50), Position=UDim2.new(0,SIDE_W+6,0,46), BackgroundTransparency=1}, MAIN)
-mk("UIListLayout", {Padding=UDim.new(0,3), SortOrder=Enum.SortOrder.LayoutOrder}, SIDE)
+local SIDE  = mk("Frame", {Size=UDim2.new(0,140,1,-44), Position=UDim2.new(0,0,0,44), BackgroundColor3=Color3.fromRGB(16,16,22), BorderSizePixel=0}, MAIN)
+local PAGES = mk("Frame", {Size=UDim2.new(1,-150,1,-56), Position=UDim2.new(0,146,0,50), BackgroundTransparency=1}, MAIN)
+mk("UIListLayout", {Padding=UDim.new(0,4), SortOrder=Enum.SortOrder.LayoutOrder}, SIDE)
 
 local TABS, ACTIVE
 local P_COMBAT, P_VIS, P_MOVE, P_SKIN, P_CFG
@@ -360,7 +300,7 @@ local function makePage()
     ScrollBarThickness=3, ScrollBarImageColor3=Color3.fromRGB(120,90,200),
     CanvasSize=UDim2.new(0,0,0,0), Visible=false,
   }, PAGES)
-  mk("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, p)
+  mk("UIListLayout", {Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder}, p)
   p.ChildAdded:Connect(function()
     task.defer(function()
       local h = p:FindFirstChildOfClass("UIListLayout")
@@ -373,8 +313,8 @@ end
 local function makeTab(tabKey)
   local page = makePage()
   local b = mk("TextButton", {
-    Size=UDim2.new(1,0,0,30), BackgroundColor3=Color3.fromRGB(16,16,22), BorderSizePixel=0,
-    Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(130,130,150),
+    Size=UDim2.new(1,0,0,32), BackgroundColor3=Color3.fromRGB(16,16,22), BorderSizePixel=0,
+    Font=Enum.Font.GothamMedium, TextSize=12, TextColor3=Color3.fromRGB(130,130,150),
     TextXAlignment=Enum.TextXAlignment.Left, Text="  "..tabKey,
   }, SIDE)
   local entry = {btn=b, page=page, key=tabKey}
@@ -395,20 +335,10 @@ local function makeTab(tabKey)
 end
 
 --=============================================================
--- 6. WIDGETS (guarded)
+-- 5. WIDGETS
 --=============================================================
 local order = 0
 local function nextOrder() order = order + 1; return order end
-
-local function guarded(name, fn)
-  return function(...)
-    local ok, err = pcall(fn, ...)
-    if not ok then
-      BUILD_ERRS = BUILD_ERRS + 1
-      LOG("widget '"..name.."' failed: "..tostring(err))
-    end
-  end
-end
 
 local function row(page, height)
   local f = mk("Frame", {
@@ -421,21 +351,22 @@ end
 
 local function label(parent, text, x, w, col, size)
   return mk("TextLabel", {
-    Size=UDim2.new(0, w or 140, 1, 0), Position=UDim2.new(0, x or 10, 0, 0),
+    Size=UDim2.new(0, w or 160, 1, 0), Position=UDim2.new(0, x or 10, 0, 0),
     BackgroundTransparency=1, Font=Enum.Font.GothamMedium, TextSize=size or 12,
     TextColor3=col or Color3.fromRGB(200,200,215),
-    TextXAlignment=Enum.TextXAlignment.Left, Text=text, TextTruncate=Enum.TextTruncate.AtEnd,
+    TextXAlignment=Enum.TextXAlignment.Left, Text=text,
   }, parent)
 end
 
-local toggle = guarded("toggle", function(page, key, get, set)
+local function toggle(page, key, get, set)
   local f = row(page, 32)
-  label(f, T(key), 10, 150)
+  label(f, T(key), 10, 200)
   local sw = mk("Frame", {Size=UDim2.new(0,34,0,18), Position=UDim2.new(1,-44,0,7), BackgroundColor3=Color3.fromRGB(40,40,52), BorderSizePixel=0}, f)
   mk("UICorner", {CornerRadius=UDim.new(0,9)}, sw)
   local knob = mk("Frame", {Size=UDim2.new(0,14,0,14), Position=UDim2.new(0,2,0,2), BackgroundColor3=Color3.fromRGB(180,180,200), BorderSizePixel=0}, sw)
   mk("UICorner", {CornerRadius=UDim.new(0,7)}, knob)
   local hit = mk("TextButton", {Size=UDim2.new(1,0,1,0), BackgroundTransparency=1, Text=""}, f)
+
   local function paint(v)
     Tween:Create(sw, TweenInfo.new(0.15), {BackgroundColor3 = v and Color3.fromRGB(130,85,230) or Color3.fromRGB(40,40,52)}):Play()
     Tween:Create(knob, TweenInfo.new(0.15), {
@@ -445,18 +376,20 @@ local toggle = guarded("toggle", function(page, key, get, set)
   end
   paint(get())
   hit.MouseButton1Click:Connect(function() set(not get()); paint(get()) end)
-end)
+  return {frame=f}
+end
 
-local slider = guarded("slider", function(page, key, min, max, step, get, set, suffix)
-  local f = row(page, 44)
-  label(f, T(key), 10, 150)
-  local val = mk("TextLabel", {Size=UDim2.new(0,64,0,14), Position=UDim2.new(1,-74,0,5), BackgroundTransparency=1, Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Color3.fromRGB(180,150,255), TextXAlignment=Enum.TextXAlignment.Right, Text=tostring(get())..(suffix or "")}, f)
-  local track = mk("Frame", {Size=UDim2.new(1,-20,0,6), Position=UDim2.new(0,10,0,30), BackgroundColor3=Color3.fromRGB(38,38,50), BorderSizePixel=0}, f)
-  mk("UICorner", {CornerRadius=UDim.new(0,3)}, track)
+local function slider(page, key, min, max, step, get, set, suffix)
+  local f = row(page, 46)
+  label(f, T(key), 10, 200)
+  local val = mk("TextLabel", {Size=UDim2.new(0,70,0,14), Position=UDim2.new(1,-80,0,6), BackgroundTransparency=1, Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Color3.fromRGB(180,150,255), TextXAlignment=Enum.TextXAlignment.Right, Text=tostring(get())..(suffix or "")}, f)
+  local track = mk("Frame", {Size=UDim2.new(1,-20,0,4), Position=UDim2.new(0,10,0,32), BackgroundColor3=Color3.fromRGB(38,38,50), BorderSizePixel=0}, f)
+  mk("UICorner", {CornerRadius=UDim.new(0,2)}, track)
   local fill = mk("Frame", {Size=UDim2.new((get()-min)/(max-min),0,1,0), BackgroundColor3=Color3.fromRGB(140,95,240), BorderSizePixel=0}, track)
-  mk("UICorner", {CornerRadius=UDim.new(0,3)}, fill)
-  local knob = mk("Frame", {Size=UDim2.new(0,12,0,12), AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new((get()-min)/(max-min),0,0.5,0), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0}, track)
-  mk("UICorner", {CornerRadius=UDim.new(0,6)}, knob)
+  mk("UICorner", {CornerRadius=UDim.new(0,2)}, fill)
+  local knob = mk("Frame", {Size=UDim2.new(0,10,0,10), AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.new((get()-min)/(max-min),0,0.5,0), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0}, track)
+  mk("UICorner", {CornerRadius=UDim.new(0,5)}, knob)
+
   local function apply(v)
     v = math.clamp(v, min, max)
     v = math.floor(v / step + 0.5) * step
@@ -467,24 +400,28 @@ local slider = guarded("slider", function(page, key, min, max, step, get, set, s
     val.Text = tostring(v)..(suffix or "")
   end
   local dragging = false
-  local function fromX(x) apply(min + math.clamp((x - track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)*(max-min)) end
   track.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true; fromX(i.Position.X) end
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; apply(min + math.clamp((i.Position.X - track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)*(max-min)) end
   end)
   UIS.InputChanged:Connect(function(i)
-    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then fromX(i.Position.X) end
+    if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+      apply(min + math.clamp((i.Position.X - track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)*(max-min))
+    end
   end)
   UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
   end)
-end)
+  return {frame=f, set=apply}
+end
 
-local keybind = guarded("keybind", function(page, key, get, set)
+local function keybind(page, key, get, set)
   local f = row(page, 32)
-  label(f, T(key), 10, 150)
-  local b = mk("TextButton", {Size=UDim2.new(0,52,0,20), Position=UDim2.new(1,-62,0,6), BackgroundColor3=Color3.fromRGB(34,34,46), BorderSizePixel=0, Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Color3.fromRGB(200,200,220), Text=tostring(get())}, f)
+  label(f, T(key), 10, 200)
+  local b = mk("TextButton", {Size=UDim2.new(0,54,0,20), Position=UDim2.new(1,-64,0,6), BackgroundColor3=Color3.fromRGB(34,34,46), BorderSizePixel=0, Font=Enum.Font.GothamBold, TextSize=11, TextColor3=Color3.fromRGB(200,200,220), Text=tostring(get())}, f)
   mk("UICorner", {CornerRadius=UDim.new(0,5)}, b)
-  b.MouseButton1Click:Connect(function() LISTENING = true; b.Text = "..." end)
+  b.MouseButton1Click:Connect(function()
+    LISTENING = true; b.Text = "..."
+  end)
   conn(UIS.InputBegan, function(i, gp)
     if LISTENING and not gp and i.UserInputType == Enum.UserInputType.Keyboard then
       LISTENING = false
@@ -492,77 +429,42 @@ local keybind = guarded("keybind", function(page, key, get, set)
       set(i.KeyCode.Name); b.Text = i.KeyCode.Name
     end
   end)
-end)
+  return {frame=f}
+end
 
-local dropdown = guarded("dropdown", function(page, key, options, get, set)
+local function dropdown(page, key, options, get, set)
   local f = row(page, 32)
-  label(f, T(key), 10, 150)
-  local b = mk("TextButton", {Size=UDim2.new(0,84,0,20), Position=UDim2.new(1,-94,0,6), BackgroundColor3=Color3.fromRGB(34,34,46), BorderSizePixel=0, Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(190,190,210), Text=tostring(get())}, f)
+  label(f, T(key), 10, 200)
+  local b = mk("TextButton", {Size=UDim2.new(0,90,0,20), Position=UDim2.new(1,-100,0,6), BackgroundColor3=Color3.fromRGB(34,34,46), BorderSizePixel=0, Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(190,190,210), Text=tostring(get())}, f)
   mk("UICorner", {CornerRadius=UDim.new(0,5)}, b)
   local open = false
-  local list = mk("Frame", {Size=UDim2.new(1,0,0,#options*22+6), Position=UDim2.new(0,0,1,4), BackgroundColor3=Color3.fromRGB(24,24,32), BorderSizePixel=0, Visible=false, ZIndex=5}, f)
+  local list = mk("Frame", {Size=UDim2.new(1,0,0,#options*24+6), Position=UDim2.new(0,0,1,4), BackgroundColor3=Color3.fromRGB(24,24,32), BorderSizePixel=0, Visible=false, ZIndex=5}, f)
   mk("UICorner", {CornerRadius=UDim.new(0,6)}, list)
   mk("UIListLayout", {Padding=UDim.new(0,2)}, list)
   for _, o in ipairs(options) do
-    local ob = mk("TextButton", {Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(190,190,210), Text=tostring(o), ZIndex=6}, list)
-    ob.MouseButton1Click:Connect(function() set(o); b.Text = tostring(o); list.Visible = false; open = false end)
+    local ob = mk("TextButton", {Size=UDim2.new(1,0,0,22), BackgroundTransparency=1, Font=Enum.Font.GothamMedium, TextSize=11, TextColor3=Color3.fromRGB(190,190,210), Text=tostring(o), ZIndex=6}, list)
+    ob.MouseButton1Click:Connect(function()
+      set(o); b.Text = tostring(o); list.Visible = false; open = false
+    end)
   end
   b.MouseButton1Click:Connect(function() open = not open; list.Visible = open end)
-end)
+  return {frame=f}
+end
 
-local button = guarded("button", function(page, key, cb)
+local function button(page, key, cb)
   local f = row(page, 32)
   local b = mk("TextButton", {Size=UDim2.new(1,0,1,0), BackgroundColor3=Color3.fromRGB(34,28,46), BorderSizePixel=0, Font=Enum.Font.GothamBold, TextSize=12, TextColor3=Color3.fromRGB(205,175,255), Text=T(key)}, f)
   mk("UICorner", {CornerRadius=UDim.new(0,7)}, f)
   b.MouseButton1Click:Connect(cb)
-end)
-
-local section = guarded("section", function(page, text)
-  mk("TextLabel", {Size=UDim2.new(1,0,0,20), BackgroundTransparency=1, Font=Enum.Font.GothamBold, TextSize=10, TextColor3=Color3.fromRGB(110,110,135), TextXAlignment=Enum.TextXAlignment.Left, Text=string.upper(text), LayoutOrder=nextOrder()}, page)
-end)
-
---=============================================================
--- 7. FLOAT BUTTONS
---=============================================================
-local function makeFloat(text, y, color)
-  local b = mk("TextButton", {
-    Size=UDim2.new(0,48,0,48), Position=UDim2.new(0,16,y),
-    BackgroundColor3=color, BorderSizePixel=0, Font=Enum.Font.GothamBlack,
-    TextSize=18, TextColor3=Color3.new(1,1,1), Text=text, ZIndex=30, Visible=true,
-  }, GUI)
-  mk("UICorner", {CornerRadius=UDim.new(0,24)}, b)
-  mk("UIStroke", {Color=Color3.fromRGB(200,170,255), Thickness=1, Transparency=0.5}, b)
-  local drag, off = false, nil
-  b.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-      drag = true; off = i.Position - b.AbsolutePosition
-    end
-  end)
-  UIS.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-      local np = i.Position - off
-      b.Position = UDim2.fromOffset(np.X, np.Y)
-    end
-  end)
-  UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
-  end)
-  return b
+  return {frame=f}
 end
 
-local FLOAT = makeFloat("w", 120, Color3.fromRGB(52,34,84))
-FLOAT.MouseButton1Click:Connect(function() setMenu(not menuOpen) end)
-
-local AIM_BTN = makeFloat("AIM", 178, Color3.fromRGB(36,44,60))
-AIM_BTN.TextSize = 12
-AIM_BTN.Visible = false
-AIM_BTN.MouseButton1Click:Connect(function()
-  AIM_ACTIVE = not AIM_ACTIVE
-  AIM_BTN.BackgroundColor3 = AIM_ACTIVE and Color3.fromRGB(130,85,230) or Color3.fromRGB(36,44,60)
-end)
+local function section(page, text)
+  return mk("TextLabel", {Size=UDim2.new(1,0,0,22), BackgroundTransparency=1, Font=Enum.Font.GothamBold, TextSize=10, TextColor3=Color3.fromRGB(110,110,135), TextXAlignment=Enum.TextXAlignment.Left, Text=string.upper(text), LayoutOrder=nextOrder()}, page)
+end
 
 --=============================================================
--- 8. COMBAT
+-- 6. COMBAT
 --=============================================================
 local function getTarget(fovPx, teamcheck, wallcheck, part)
   local best, bestD = nil, fovPx
@@ -628,12 +530,12 @@ do
       return old(self, ...)
     end)
   end)
-  if not ok then LOG("silent aim hook unavailable") end
+  if not ok then warn("[water] silent aim hook unavailable") end
 end
 
 local trigTimer = 0
 conn(RunService.RenderStepped, function(dt)
-  if S.aim.on and (AIM_ACTIVE or UIS:IsKeyDown(ek(S.aim.key))) then
+  if S.aim.on and UIS:IsKeyDown(Enum.KeyCode[S.aim.key]) then
     local t = getTarget(S.aim.fov, S.aim.team, S.aim.wall, S.aim.part)
     if t then aimAt(t, S.aim.smooth) end
   end
@@ -652,7 +554,7 @@ conn(RunService.RenderStepped, function(dt)
 end)
 
 --=============================================================
--- 9. ESP
+-- 7. ESP
 --=============================================================
 local espCache = {}
 
@@ -732,7 +634,7 @@ conn(RunService.RenderStepped, function()
 end)
 
 --=============================================================
--- 10. MOVEMENT
+-- 8. MOVEMENT
 --=============================================================
 local flyBV, flyBG
 local function setFly(on)
@@ -775,7 +677,7 @@ conn(RunService.Heartbeat, function()
 end)
 
 --=============================================================
--- 11. THEMES / AURA / SKIN
+-- 9. THEMES / AURA / SKIN
 --=============================================================
 local THEMES = {
   water   = {amb=Color3.fromRGB(90,60,150), fog=Color3.fromRGB(20,15,35), cc=Color3.fromRGB(180,140,255)},
@@ -848,15 +750,11 @@ local function applySkin()
 end
 
 --=============================================================
--- 12. BUILD
+-- 10. BUILD
 --=============================================================
 function buildAll()
   section(P_COMBAT, T("sec_aim"))
-  toggle(P_COMBAT, "aim_on", function() return S.aim.on end, function(v)
-    S.aim.on = v
-    AIM_BTN.Visible = v
-    if not v then AIM_ACTIVE = false; AIM_BTN.BackgroundColor3 = Color3.fromRGB(36,44,60) end
-  end)
+  toggle(P_COMBAT, "aim_on", function() return S.aim.on end, function(v) S.aim.on = v end)
   keybind(P_COMBAT, "aim_key", function() return S.aim.key end, function(v) S.aim.key = v end)
   slider(P_COMBAT, "aim_smooth", 0.02, 0.6, 0.01, function() return S.aim.smooth end, function(v) S.aim.smooth = v end)
   slider(P_COMBAT, "aim_fov", 10, 400, 5, function() return S.aim.fov end, function(v) S.aim.fov = v end)
@@ -939,12 +837,13 @@ function rebuild()
   P_SKIN   = makeTab(T("tab_skin"))
   P_CFG    = makeTab(T("tab_cfg"))
   buildAll()
-  if TABS[idx] then TABS[idx].activate() end
+  TABS[idx].activate()
   LOGO.Text = T("title")
+  SUB.Text  = T("sub")
 end
 
 --=============================================================
--- 13. CONFIG
+-- 11. CONFIG
 --=============================================================
 function saveConfig()
   if not writefile then return end
@@ -976,23 +875,23 @@ function resetConfig()
   S.aim.on=false; S.silent.on=false; S.trig.on=false; S.esp.on=false
   S.theme.on=false; S.aura.on=false; S.fly.on=false; S.spd.on=false
   S.jmp.on=false; S.clip.on=false; S.skin.on=false
-  AIM_ACTIVE = false; AIM_BTN.Visible = false
   setFly(false); applyTheme(); applyAura(); applySkin()
   rebuild()
 end
 
 --=============================================================
--- 14. LANGUAGE
+-- 12. LANGUAGE
 --=============================================================
 function setLang(code)
   if not LOCALES[code] then notify(T("bad_lang")); return end
   LANG = code; L = LOCALES[code]; S.lang = code
   LANGSEL.Text = string.upper(code)
   rebuild()
+  notify(code:upper())
 end
 
 --=============================================================
--- 15. UNLOAD
+-- 13. UNLOAD
 --=============================================================
 function unload()
   for _, c in ipairs(CONNS) do pcall(function() c:Disconnect() end) end
@@ -1004,60 +903,40 @@ function unload()
   if skinHighlight then skinHighlight:Destroy() end
   if skinTrail then skinTrail:Destroy() end
   GUI:Destroy()
+  notify(T("bye"))
 end
 
 --=============================================================
--- 16. INIT
+-- 14. INIT
 --=============================================================
-local ok, err = pcall(function()
-  LOG("init v" .. VERSION .. " touch=" .. tostring(UIS.TouchEnabled) .. " kb=" .. tostring(UIS.KeyboardEnabled))
-  LOG("viewport " .. VS.X .. "x" .. VS.Y .. " win " .. WIN_W .. "x" .. WIN_H)
-  LOG("drawing=" .. tostring(Drawing ~= nil) .. " hook=" .. tostring(hookmetamethod ~= nil) .. " writefile=" .. tostring(writefile ~= nil))
-
-  conn(UIS.InputBegan, function(i, gp)
-    if gp then return end
-    if i.KeyCode == MENU_KEY and not LISTENING then
-      setMenu(not menuOpen)
-    end
-  end)
-
-  LANGSEL.MouseButton1Click:Connect(function()
-    local cycle = {en="ja", ja="ko", ko="zh", zh="en"}
-    setLang(cycle[LANG] or "en")
-  end)
-  CLOSE.MouseButton1Click:Connect(unload)
-
-  conn(LP.CharacterAdded, function()
-    task.wait(0.5)
-    if S.fly.on then setFly(true) end
-    applyAura(); applySkin()
-  end)
-
-  P_COMBAT = makeTab(T("tab_combat"))
-  P_VIS    = makeTab(T("tab_visuals"))
-  P_MOVE   = makeTab(T("tab_move"))
-  P_SKIN   = makeTab(T("tab_skin"))
-  P_CFG    = makeTab(T("tab_cfg"))
-  LOG("tabs=" .. tostring(#TABS))
-
-  buildAll()
-  LOG("build done, errs=" .. tostring(BUILD_ERRS))
-
-  if TABS[1] then TABS[1].activate() end
-
-  pcall(loadConfig)
-  applyTheme(); applyAura(); applySkin()
-
-  if BUILD_ERRS > 0 then
-    notify(T("build_err", BUILD_ERRS), 10)
-  else
-    notify(T("loaded", VERSION), 3)
+conn(UIS.InputBegan, function(i, gp)
+  if gp then return end
+  if i.KeyCode == MENU_KEY and not LISTENING then
+    setMenu(not menuOpen)
   end
-  notify(T("menu"), 4)
-  LOG("ready")
 end)
 
-if not ok then
-  LOG("INIT FAILED: " .. tostring(err))
-  notify("INIT FAILED", 12)
-end
+LANGSEL.MouseButton1Click:Connect(function()
+  local cycle = {en="ja", ja="ko", ko="zh", zh="en"}
+  setLang(cycle[LANG] or "en")
+end)
+CLOSE.MouseButton1Click:Connect(unload)
+
+conn(LP.CharacterAdded, function()
+  task.wait(0.5)
+  if S.fly.on then setFly(true) end
+  applyAura(); applySkin()
+end)
+
+P_COMBAT = makeTab(T("tab_combat"))
+P_VIS    = makeTab(T("tab_visuals"))
+P_MOVE   = makeTab(T("tab_move"))
+P_SKIN   = makeTab(T("tab_skin"))
+P_CFG    = makeTab(T("tab_cfg"))
+buildAll()
+TABS[1].activate()
+
+pcall(loadConfig)
+applyTheme(); applyAura(); applySkin()
+notify(T("loaded", VERSION, 0), 3)
+notify(T("menu"), 4)
