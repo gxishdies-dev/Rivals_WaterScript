@@ -2,7 +2,7 @@
     WATER  /  Rivals  /  main
     Reference: scriptblox.com/raw/Rivals-Void-Script-235061
     Languages: EN / JA / KO / ZH   (runtime switchable)
-    Keyless. Mobile-aware. Config persists to disk.
+    Keyless. Config persists to disk.
 ============================================================]]
 
 local Players    = game:GetService("Players")
@@ -16,7 +16,7 @@ local Workspace  = game:GetService("Workspace")
 local LP     = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
-local VERSION  = "1.4.0"
+local VERSION  = "1.5.0"
 local MENU_KEY = Enum.KeyCode.RightShift
 local IS_MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
@@ -26,6 +26,7 @@ pcall(makefolder, CFG_DIR)
 
 local BUILD_ERRS = 0
 local AIM_ACTIVE = false
+local LOG_TEXT   = ""
 
 --=============================================================
 -- 1. LOCALIZATION
@@ -56,8 +57,8 @@ en = {
   reset="Reset", unload="Unload",
   on="ON", off="OFF", loaded="Loaded v%s", saved="Config saved",
   nofile="No config found", reset_done="Reset to defaults",
-  bye="Unloaded", bad_lang="Unknown language", menu="Tap w = menu",
-  build_err="Build errors: %d (see log)",
+  bye="Unloaded", bad_lang="Unknown language", menu="RightShift = menu",
+  build_err="Build errors: %d (press LOG)", copied="Log copied",
 },
 ja = {
   title="water", sub="リローデッド", tab_combat="戦闘", tab_visuals="視覚",
@@ -84,8 +85,8 @@ ja = {
   reset="初期化", unload="終了",
   on="オン", off="オフ", loaded="v%s 読込完了", saved="設定を保存しました",
   nofile="設定ファイルがありません", reset_done="初期化しました",
-  bye="終了しました", bad_lang="不明な言語", menu="w をタップでメニュー",
-  build_err="ビルド失敗: %d件 (ログ参照)",
+  bye="終了しました", bad_lang="不明な言語", menu="右シフト = メニュー",
+  build_err="ビルド失敗: %d件 (LOGを押す)", copied="ログをコピーしました",
 },
 ko = {
   title="water", sub="리로디드", tab_combat="전투", tab_visuals="시각",
@@ -112,8 +113,8 @@ ko = {
   reset="초기화", unload="종료",
   on="켜짐", off="꺼짐", loaded="v%s 로드됨", saved="설정을 저장했습니다",
   nofile="설정 파일이 없습니다", reset_done="초기화했습니다",
-  bye="종료했습니다", bad_lang="알 수 없는 언어", menu="w 탭 = 메뉴",
-  build_err="빌드 실패: %d건 (로그 확인)",
+  bye="종료했습니다", bad_lang="알 수 없는 언어", menu="오른쪽 시프트 = 메뉴",
+  build_err="빌드 실패: %d건 (LOG 누르기)", copied="로그를 복사했습니다",
 },
 zh = {
   title="water", sub="重载版", tab_combat="战斗", tab_visuals="视觉",
@@ -140,8 +141,8 @@ zh = {
   reset="重置", unload="卸载",
   on="开", off="关", loaded="v%s 已载入", saved="配置已保存",
   nofile="没有找到配置文件", reset_done="已重置",
-  bye="已卸载", bad_lang="未知语言", menu="点 w = 菜单",
-  build_err="构建失败 %d 项（见日志）",
+  bye="已卸载", bad_lang="未知语言", menu="右Shift = 菜单",
+  build_err="构建失败 %d 项（按 LOG）", copied="日志已复制",
 },
 }
 
@@ -216,8 +217,8 @@ local GUI = mk("ScreenGui", {
 }, getParent())
 
 local LOG_FRAME = mk("ScrollingFrame", {
-  Size=UDim2.new(0, 300, 0, 140), Position=UDim2.new(0, 12, 1, -152),
-  BackgroundColor3=Color3.fromRGB(10,10,14), BackgroundTransparency=0.25,
+  Size=UDim2.new(0, 320, 0, 150), Position=UDim2.new(0, 12, 1, -162),
+  BackgroundColor3=Color3.fromRGB(10,10,14), BackgroundTransparency=0.2,
   BorderSizePixel=0, ScrollBarThickness=2, CanvasSize=UDim2.new(0,0,0,0),
   Visible=true, ZIndex=10,
 }, GUI)
@@ -225,14 +226,16 @@ mk("UICorner", {CornerRadius=UDim.new(0,8)}, LOG_FRAME)
 local LOG_COUNT = 0
 
 local function LOG(msg)
-  warn("[water] " .. tostring(msg))
+  msg = tostring(msg)
+  LOG_TEXT = LOG_TEXT .. msg .. "\n"
+  pcall(warn, "[water] " .. msg)
   if not LOG_FRAME then return end
   LOG_COUNT = LOG_COUNT + 1
   mk("TextLabel", {
     Size=UDim2.new(1,-8,0,13), Position=UDim2.new(0,6,0,(LOG_COUNT-1)*13),
     BackgroundTransparency=1, Font=Enum.Font.Code, TextSize=11,
     TextColor3=Color3.fromRGB(170,220,170), TextXAlignment=Enum.TextXAlignment.Left,
-    Text=tostring(msg), ZIndex=11,
+    Text=msg, ZIndex=11,
   }, LOG_FRAME)
   LOG_FRAME.CanvasSize = UDim2.new(0,0,0, LOG_COUNT*13 + 8)
   task.defer(function()
@@ -260,7 +263,7 @@ local function notify(text, dur)
 end
 
 --=============================================================
--- 5. WINDOW (responsive)
+-- 5. WINDOW
 --=============================================================
 local VS = Camera.ViewportSize
 local WIN_W = math.clamp(math.floor(VS.X - 40), 300, 620)
@@ -296,6 +299,13 @@ local LOGO = mk("TextLabel", {
   TextXAlignment=Enum.TextXAlignment.Left, Text="water",
 }, BAR)
 
+local LOGBTN = mk("TextButton", {
+  Size=UDim2.new(0,38,0,24), Position=UDim2.new(1,-186,0,9),
+  BackgroundColor3=Color3.fromRGB(28,38,32), BorderSizePixel=0,
+  Font=Enum.Font.GothamBold, TextSize=10, TextColor3=Color3.fromRGB(160,220,170), Text="LOG",
+}, BAR)
+mk("UICorner", {CornerRadius=UDim.new(0,6)}, LOGBTN)
+
 local LANGSEL = mk("TextButton", {
   Size=UDim2.new(0,56,0,24), Position=UDim2.new(1,-142,0,9),
   BackgroundColor3=Color3.fromRGB(32,32,42), BorderSizePixel=0,
@@ -309,6 +319,15 @@ local CLOSE = mk("TextButton", {
   Font=Enum.Font.GothamBold, TextSize=13, TextColor3=Color3.fromRGB(255,120,140), Text="X",
 }, BAR)
 mk("UICorner", {CornerRadius=UDim.new(0,6)}, CLOSE)
+
+LOGBTN.MouseButton1Click:Connect(function()
+  if setclipboard then
+    pcall(setclipboard, "water v" .. VERSION .. "\n" .. LOG_TEXT)
+    notify(T("copied"))
+  else
+    LOG("no clipboard support")
+  end
+end)
 
 do
   local dragging, off
@@ -503,7 +522,7 @@ local section = guarded("section", function(page, text)
 end)
 
 --=============================================================
--- 7. FLOATING BUTTONS (mobile)
+-- 7. FLOAT BUTTONS
 --=============================================================
 local function makeFloat(text, y, color)
   local b = mk("TextButton", {
@@ -513,23 +532,20 @@ local function makeFloat(text, y, color)
   }, GUI)
   mk("UICorner", {CornerRadius=UDim.new(0,24)}, b)
   mk("UIStroke", {Color=Color3.fromRGB(200,170,255), Thickness=1, Transparency=0.5}, b)
-  local drag, off, moved = false, nil, 0
+  local drag, off = false, nil
   b.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-      drag = true; moved = 0; off = i.Position - b.AbsolutePosition
+      drag = true; off = i.Position - b.AbsolutePosition
     end
   end)
   UIS.InputChanged:Connect(function(i)
     if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
       local np = i.Position - off
-      if math.abs(np.X - b.AbsolutePosition.X) + math.abs(np.Y - b.AbsolutePosition.Y) > 2 then moved = 1 end
       b.Position = UDim2.fromOffset(np.X, np.Y)
     end
   end)
   UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-      drag = false
-    end
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end
   end)
   return b
 end
@@ -994,8 +1010,9 @@ end
 -- 16. INIT
 --=============================================================
 local ok, err = pcall(function()
-  LOG("init v" .. VERSION .. " mobile=" .. tostring(IS_MOBILE))
+  LOG("init v" .. VERSION .. " touch=" .. tostring(UIS.TouchEnabled) .. " kb=" .. tostring(UIS.KeyboardEnabled))
   LOG("viewport " .. VS.X .. "x" .. VS.Y .. " win " .. WIN_W .. "x" .. WIN_H)
+  LOG("drawing=" .. tostring(Drawing ~= nil) .. " hook=" .. tostring(hookmetamethod ~= nil) .. " writefile=" .. tostring(writefile ~= nil))
 
   conn(UIS.InputBegan, function(i, gp)
     if gp then return end
